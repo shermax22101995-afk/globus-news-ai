@@ -1,4 +1,3 @@
-
 import os
 import json
 import re
@@ -6,6 +5,8 @@ import html
 import urllib.request
 import urllib.parse
 import xml.etree.ElementTree as ET
+from PIL import Image, ImageDraw, ImageFont
+import textwrap
 
 BOT_TOKEN = os.environ["BOT_TOKEN"].strip()
 CHANNEL_ID = os.environ["CHANNEL_ID"].strip()
