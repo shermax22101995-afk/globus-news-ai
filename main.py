@@ -140,6 +140,45 @@ def send_telegram(message):
         raise RuntimeError("Telegram xatosi: " + str(result))
 
 
+def send_news(news, message):
+    media_url = news.get("video") or news.get("image")
+
+    if not media_url:
+        send_telegram(message)
+        return
+
+    if news.get("video"):
+        method = "sendVideo"
+        media_field = "video"
+    else:
+        method = "sendPhoto"
+        media_field = "photo"
+
+    url = f"https://api.telegram.org/bot{BOT_TOKEN}/{method}"
+
+    data = {
+        "chat_id": CHANNEL_ID,
+        media_field: media_url,
+        "caption": message[:1000],
+        "parse_mode": "HTML"
+    }
+
+    try:
+        request = urllib.request.Request(
+            url,
+            data=urllib.parse.urlencode(data).encode()
+        )
+
+        with urllib.request.urlopen(request, timeout=40) as response:
+            result = json.loads(response.read())
+
+        if not result.get("ok"):
+            raise RuntimeError(str(result))
+
+    except Exception as error:
+        print("Media yuborilmadi, matn yuboriladi:", error)
+        send_telegram(message)
+
 
 
 def main():
