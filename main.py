@@ -10,10 +10,22 @@ import xml.etree.ElementTree as ET
 BOT_TOKEN = os.environ["BOT_TOKEN"].strip()
 CHANNEL_ID = os.environ["CHANNEL_ID"].strip()
 
+
 FEEDS = [
-    "https://www.bbc.com/uzbek/index.xml",
-    "https://kun.uz/news/rss",
-    "https://www.gazeta.uz/uz/rss/",
+    {
+        "url": "https://www.bbc.com/uzbek/index.xml",
+        "source": "BBC Ўзбек хизмати"
+    },
+    {
+        "url": "https://kun.uz/news/rss",
+        "source": "Kun.uz"
+    },
+    {
+        "url": "https://www.gazeta.uz/uz/rss/",
+        "source": "Gazeta.uz"
+    },
+]
+
 ]
 
 STATE_FILE = "posted.json"
