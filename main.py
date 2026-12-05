@@ -123,13 +123,21 @@ def main():
         if news["link"] in posted:
             continue
 
-        message = (
-            "🌍 GLOBUS NEWS\n\n"
-            f"📰 {news['title']}\n\n"
-            f"{news['description'][:700]}\n\n"
-            f"🔗 Batafsil: {news['link']}\n\n"
-            "📢 Yangiliklardan xabardor bo‘ling!"
-        )
+      
+safe_title = html.escape(news["title"])
+safe_description = html.escape(news["description"][:700])
+safe_link = html.escape(news["link"], quote=True)
+safe_source = html.escape(news["source"])
+
+message = (
+    "🌍 <b>GLOBUS NEWS</b>\n\n"
+    f"📰 <b>{safe_title}</b>\n\n"
+    f"{safe_description}\n\n"
+    f'📌 Манба: <b>{safe_source} хабар беришича</b>\n\n'
+    f'🔗 <a href="{safe_link}">Батафсил</a>\n\n'
+    "🌐 GLOBUS NEWS — Дунё хабарлари"
+)
+
 
         try:
             send_telegram(message)
