@@ -16,25 +16,33 @@ concurrency:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+
     steps:
       - name: Repositoryni yuklash
         uses: actions/checkout@v4
+        with:
+          persist-credentials: true
 
       - name: Pythonni sozlash
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
 
-      - name: Rasm kutubxonasini o'rnatish
-        run: pip install pillow
+      - name: Kutubxonalarni o'rnatish
+        run: |
+          python -m pip install --upgrade pip
+          pip install pillow
 
       - name: Yangiliklarni kanalga joylash
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           CHANNEL_ID: ${{ secrets.CHANNEL_ID }}
-        run: python main.py
+          PYTHONUNBUFFERED: "1"
+        run: python -u main.py
 
       - name: Yangiliklar tarixini saqlash
+        if: always()
         run: |
           git config user.name "Globus News Bot"
           git config user.email "bot@users.noreply.github.com"
