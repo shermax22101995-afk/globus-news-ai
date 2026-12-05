@@ -1,0 +1,128 @@
+
+import os
+import json
+import re
+import html
+import urllib.request
+import urllib.parse
+import xml.etree.ElementTree as ET
+
+BOT_TOKEN = os.environ["BOT_TOKEN"]
+CHANNEL_ID = os.environ["CHANNEL_ID"]
+
+FEEDS = [
+    "https://www.bbc.com/uzbek/index.xml",
+    "https://kun.uz/news/rss",
+    "https://www.gazeta.uz/uz/rss/",
+]
+
+STATE_FILE = "posted.json"
+
+
+def clean_text(value):
+    value = html.unescape(value or "")
+    value = re.sub(r"<[^>]+>", " ", value)
+    return re.sub(r"\s+", " ", value).strip()
+
+
+def get_tag(element, name):
+    for child in element.iter():
+        if child.tag.split("}")[-1].lower() == name.lower():
+            return child.text or ""
+    return ""
+
+
+def get_news():
+    for feed_url in FEEDS:
+        try:
+            request = urllib.request.Request(
+                feed_url,
+                headers={"User-Agent": "GlobusNewsBot/1.0"}
+            )
+            with urllib.request.urlopen(request, timeout=20) as response:
+                root = ET.fromstring(response.read())
+
+            for item in root.iter():
+                tag = item.tag.split("}")[-1].lower()
+
+                if tag not in ("item", "entry"):
+                    continue
+
+                title = clean_text(get_tag(item, "title"))
+                description = clean_text(
+                    get_tag(item, "description")
+                    or get_tag(item, "summary")
+                )
+
+                link = get_tag(item, "link")
+
+                if not link:
+                    for child in item:
+                        if child.tag.split("}")[-1].lower() == "link":
+                            link = child.attrib.get("href", "")
+                            break
+
+                if title and link.startswith("http"):
+                    yield {
+                        "title": title,
+                        "description": description,
+                        "link": link
+                    }
+
+        except Exception as error:
+            print("Manba xatosi:", feed_url, error)
+
+
+def send_telegram(message):
+    url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
+
+    data = urllib.parse.urlencode({
+        "chat_id": CHANNEL_ID,
+        "text": message,
+        "disable_web_page_preview": "false"
+    }).encode()
+
+    request = urllib.request.Request(url, data=data)
+
+    with urllib.request.urlopen(request, timeout=30) as response:
+        result = json.loads(response.read())
+
+    if not result.get("ok"):
+        raise RuntimeError("Telegram xatosi: " + str(result))
+
+
+def main():
+    try:
+        with open(STATE_FILE, "r", encoding="utf-8") as file:
+            posted = json.load(file)
+    except (FileNotFoundError, json.JSONDecodeError):
+        posted = []
+
+    for news in get_news():
+        if news["link"] in posted:
+            continue
+
+        message = (
+            "🌍 GLOBUS NEWS\n\n"
+            f"📰 {news['title']}\n\n"
+            f"{news['description'][:700]}\n\n"
+            f"🔗 Batafsil: {news['link']}\n\n"
+            "📢 Yangiliklardan xabardor bo‘ling!"
+        )
+
+        send_telegram(message)
+
+        posted.append(news["link"])
+        posted = posted[-200:]
+
+        with open(STATE_FILE, "w", encoding="utf-8") as file:
+            json.dump(posted, file, ensure_ascii=False, indent=2)
+
+        print("Yangilik kanalga joylandi:", news["title"])
+        return
+
+    print("Yangi yangilik topilmadi.")
+
+
+if __name__ == "__main__":
+    main()
