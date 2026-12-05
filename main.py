@@ -3,854 +3,750 @@ import os
 import re
 import json
 import html
-import uuid
+import time
+import random
+import logging
 import urllib.request
 import urllib.parse
 import xml.etree.ElementTree as ET
+
 from io import BytesIO
+from datetime import datetime, timezone, timedelta
+from PIL import Image, ImageDraw, ImageFont, ImageEnhance, ImageFilter
 
-from PIL import Image, ImageDraw, ImageFont, ImageEnhance
 
-# ==============================
-# GLOBUS NEWS SOZLAMALARI
-# ==============================
+# =========================================================
+# GLOBUS NEWS — BEPUL AVTOMATIK YANGILIK AGENTI
+# =========================================================
 
 BOT_TOKEN = os.environ["BOT_TOKEN"].strip()
 CHANNEL_ID = os.environ["CHANNEL_ID"].strip()
 
-MAX_POSTS = 3
 POSTED_FILE = "posted.json"
+MAX_POSTS_PER_RUN = 2
+MAX_NEWS_AGE_HOURS = 48
+
+BOT_NAME = "GLOBUS NEWS"
+USER_AGENT = "GlobusNewsBot/1.0 (news aggregator)"
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)s | %(message)s"
+)
+
 
 FEEDS = [
     {
         "url": "https://www.bbc.com/uzbek/index.xml",
-        "source": "BBC Ўзбек хизмати"
+        "source": "BBC ЎЗБЕК ХИЗМАТИ"
     },
     {
         "url": "https://kun.uz/news/rss",
-        "source": "Kun.uz"
+        "source": "KUN.UZ"
     },
     {
-        "url": "https://www.gazeta.uz/uz/rss/",
-        "source": "Gazeta.uz"
+        "url": "https://www.gazeta.uz/oz/rss/",
+        "source": "GAZETA.UZ"
     }
 ]
 
-HEADERS = {
-    "User-Agent": "Mozilla/5.0 (compatible; GlobusNewsBot/2.0)"
-}
 
-CATEGORY_WORDS = {
-    "СИЁСАТ": [
-        "президент", "ҳукумат", "парламент", "вазир",
-        "сиёсат", "сайлов", "дипломат", "давлат раҳбари",
-        "уруш", "музокара", "санкция", "president",
-        "government", "election", "minister", "politics"
-    ],
-    "ИҚТИСОДИЁТ": [
-        "иқтисод", "доллар", "сўм", "инфляция", "банк",
-        "бизнес", "нарх", "савдо", "инвестиция", "бозор",
-        "экспорт", "импорт", "economy", "market", "bank",
-        "business", "price", "finance"
-    ],
-    "СПОРТ": [
-        "футбол", "спорт", "чемпион", "ўйин", "мусобақа",
-        "терма жамоа", "гол", "тренер", "олимпиада",
-        "бокс", "теннис", "football", "sport", "match"
-    ],
-    "ТЕХНОЛОГИЯ": [
-        "технология", "сунъий интеллект", "робот",
-        "компьютер", "смартфон", "интернет", "илова",
-        "кибер", "нейротармоқ", "technology",
-        "artificial intelligence", "google", "apple"
+# =========================================================
+# LOTINCHADAN ЎЗБЕК КИРИЛЛИГА ЎТКАЗИШ
+# =========================================================
+
+def to_cyrillic(text):
+    if not text:
+        return ""
+
+    text = str(text)
+
+    if re.search(r"[А-Яа-яЎўҚқҒғҲҳЁё]", text):
+        return text
+
+    replacements = [
+        ("O‘", "Ў"), ("O'", "Ў"), ("Oʻ", "Ў"),
+        ("o‘", "ў"), ("o'", "ў"), ("oʻ", "ў"),
+        ("G‘", "Ғ"), ("G'", "Ғ"), ("Gʻ", "Ғ"),
+        ("g‘", "ғ"), ("g'", "ғ"), ("gʻ", "ғ"),
+        ("Sh", "Ш"), ("SH", "Ш"), ("sh", "ш"),
+        ("Ch", "Ч"), ("CH", "Ч"), ("ch", "ч"),
+        ("Yo", "Ё"), ("YO", "Ё"), ("yo", "ё"),
+        ("Yu", "Ю"), ("YU", "Ю"), ("yu", "ю"),
+        ("Ya", "Я"), ("YA", "Я"), ("ya", "я"),
+        ("Ye", "Е"), ("YE", "Е"), ("ye", "е"),
+        ("Ng", "НГ"), ("NG", "НГ"), ("ng", "нг")
     ]
-}
 
-ENGLISH_CATEGORIES = {
-    "СИЁСАТ": "politics government parliament diplomacy",
-    "ИҚТИСОДИЁТ": "economy business finance market",
-    "СПОРТ": "sports football stadium",
-    "ТЕХНОЛОГИЯ": "technology computer artificial intelligence",
-    "ЖАҲОН": "world international news"
-}
+    for old, new in replacements:
+        text = text.replace(old, new)
+
+    table = str.maketrans({
+        "A": "А", "a": "а",
+        "B": "Б", "b": "б",
+        "D": "Д", "d": "д",
+        "E": "Е", "e": "е",
+        "F": "Ф", "f": "ф",
+        "G": "Г", "g": "г",
+        "H": "Ҳ", "h": "ҳ",
+        "I": "И", "i": "и",
+        "J": "Ж", "j": "ж",
+        "K": "К", "k": "к",
+        "L": "Л", "l": "л",
+        "M": "М", "m": "м",
+        "N": "Н", "n": "н",
+        "O": "О", "o": "о",
+        "P": "П", "p": "п",
+        "Q": "Қ", "q": "қ",
+        "R": "Р", "r": "р",
+        "S": "С", "s": "с",
+        "T": "Т", "t": "т",
+        "U": "У", "u": "у",
+        "V": "В", "v": "в",
+        "X": "Х", "x": "х",
+        "Y": "Й", "y": "й",
+        "Z": "З", "z": "з",
+        "W": "В", "w": "в"
+    })
+
+    return text.translate(table)
 
 
-# ==============================
-# INTERNET
-# ==============================
-
-def download(url, timeout=25):
-    request = urllib.request.Request(url, headers=HEADERS)
-
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        return response.read()
-
-
-# ==============================
-# MATNNI TOZALASH
-# ==============================
+# =========================================================
+# MATN TOZALASH
+# =========================================================
 
 def clean_text(value):
     if not value:
         return ""
 
     value = html.unescape(str(value))
+    value = re.sub(r"<script.*?</script>", " ", value, flags=re.I | re.S)
+    value = re.sub(r"<style.*?</style>", " ", value, flags=re.I | re.S)
     value = re.sub(r"<[^>]+>", " ", value)
+    value = re.sub(r"https?://\S+", "", value)
     value = re.sub(r"\s+", " ", value)
 
     return value.strip()
 
 
-def find_child(element, names):
+def request_url(url, timeout=20):
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": USER_AGENT,
+            "Accept": "*/*"
+        }
+    )
+
+    with urllib.request.urlopen(req, timeout=timeout) as response:
+        return response.read()
+
+
+# =========================================================
+# RSS YANGILIKLARINI O'QISH
+# =========================================================
+
+def local_tag(tag):
+    return tag.split("}")[-1].lower()
+
+
+def find_value(element, names):
     for child in element.iter():
-        tag = child.tag.lower()
+        tag = local_tag(child.tag)
 
-        for name in names:
-            if tag.endswith(name.lower()):
-                return child
+        if tag in names:
+            value = child.text or ""
 
-    return None
+            if value.strip():
+                return value.strip()
 
-
-def get_element_text(element, names):
-    child = find_child(element, names)
-
-    if child is None:
-        return ""
-
-    return clean_text("".join(child.itertext()))
-
-
-def get_link(item):
-    for child in item:
-        if child.tag.lower().endswith("link"):
-            href = child.attrib.get("href", "").strip()
-            text = (child.text or "").strip()
-
-            if href:
-                return href
-
-            if text:
-                return text
-
-    guid = find_child(item, ["guid", "id"])
-
-    if guid is not None:
-        return (guid.text or "").strip()
+            for key, val in child.attrib.items():
+                if key.lower() in ("url", "href"):
+                    return val
 
     return ""
 
 
-# ==============================
-# RSS RASMLARINI TOPISH
-# ==============================
+def get_item_link(item):
+    for child in item:
+        if local_tag(child.tag) == "link":
+            href = child.attrib.get("href")
 
-def get_rss_image(item):
-    for element in item.iter():
-        tag = element.tag.lower()
+            if href:
+                return href.strip()
 
-        if tag.endswith("enclosure") or tag.endswith("content"):
-            image_url = element.attrib.get("url", "")
+            if child.text:
+                return child.text.strip()
 
-            media_type = element.attrib.get("type", "").lower()
+    return find_value(item, ["guid"])
 
-            if image_url and (
-                "image" in media_type
-                or image_url.lower().endswith(
-                    (".jpg", ".jpeg", ".png", ".webp")
-                )
+
+def get_item_image(item):
+    for child in item.iter():
+        tag = local_tag(child.tag)
+
+        if tag in ("enclosure", "content", "thumbnail"):
+            image_url = (
+                child.attrib.get("url")
+                or child.attrib.get("href")
+            )
+
+            if image_url and re.search(
+                r"\.(jpg|jpeg|png|webp)(\?|$)",
+                image_url,
+                re.I
             ):
                 return image_url
 
-        if tag.endswith("thumbnail"):
-            image_url = (
-                element.attrib.get("url")
-                or element.attrib.get("href")
-            )
+    description = find_value(
+        item,
+        ["description", "summary", "encoded"]
+    )
 
-            if image_url:
-                return image_url
+    match = re.search(
+        r'<img[^>]+src=["\']([^"\']+)["\']',
+        description,
+        re.I
+    )
 
-    # HTML ichidagi img tegini izlash
-    for element in item.iter():
-        tag = element.tag.lower()
+    if match:
+        return html.unescape(match.group(1))
 
-        if tag.endswith("encoded") or tag.endswith("description"):
-            content = "".join(element.itertext())
-
-            match = re.search(
-                r'<img[^>]+src=["\']([^"\']+)["\']',
-                content,
-                re.IGNORECASE
-            )
-
-            if match:
-                return html.unescape(match.group(1))
-
-    return None
+    return ""
 
 
-# ==============================
-# YANGILIKLARNI OLISH
-# ==============================
+def parse_date(date_text):
+    if not date_text:
+        return None
+
+    try:
+        from email.utils import parsedate_to_datetime
+
+        date_value = parsedate_to_datetime(date_text)
+
+        if date_value.tzinfo is None:
+            date_value = date_value.replace(tzinfo=timezone.utc)
+
+        return date_value.astimezone(timezone.utc)
+
+    except Exception:
+        return None
+
 
 def get_news():
-    news_list = []
+    all_news = []
+    seen_links = set()
 
     for feed in FEEDS:
         try:
-            print("RSS tekshirilmoqda:", feed["source"])
+            logging.info("RSS tekshirilmoqda: %s", feed["source"])
 
-            raw = download(feed["url"])
+            raw = request_url(feed["url"])
             root = ET.fromstring(raw)
 
             items = [
-                item for item in root.iter()
-                if item.tag.lower().endswith("item")
-                or item.tag.lower().endswith("entry")
+                element for element in root.iter()
+                if local_tag(element.tag) in ("item", "entry")
             ]
 
-            print(
-                feed["source"],
-                "yangiliklar soni:",
-                len(items)
-            )
-
             for item in items:
-                title = get_element_text(item, ["title"])
-                description = get_element_text(
-                    item,
-                    ["description", "summary", "encoded"]
+                title = clean_text(
+                    find_value(item, ["title"])
                 )
 
-                link = get_link(item)
-                image_url = get_rss_image(item)
+                description = clean_text(
+                    find_value(item, ["description", "summary", "encoded"])
+                )
+
+                link = get_item_link(item)
+                image_url = get_item_image(item)
 
                 if not title or not link:
                     continue
 
-                news_list.append({
+                if link in seen_links:
+                    continue
+
+                seen_links.add(link)
+
+                date_text = find_value(
+                    item,
+                    ["pubdate", "published", "updated", "date"]
+                )
+
+                published = parse_date(date_text)
+
+                if published:
+                    age = datetime.now(timezone.utc) - published
+
+                    if age > timedelta(hours=MAX_NEWS_AGE_HOURS):
+                        continue
+
+                if len(description) < 40:
+                    description = title
+
+                all_news.append({
                     "title": title,
                     "description": description,
                     "link": link,
+                    "image": image_url,
                     "source": feed["source"],
-                    "image_url": image_url
+                    "published": published.isoformat() if published else ""
                 })
 
         except Exception as error:
-            print(
-                "RSS XATOSI:",
+            logging.warning(
+                "RSS xatosi (%s): %s",
                 feed["source"],
-                str(error)
+                error
             )
 
-    # Bir xil havolalarni olib tashlash
-    unique = []
-    seen = set()
+    logging.info("Jami topilgan yangiliklar: %s", len(all_news))
 
-    for news in news_list:
-        if news["link"] not in seen:
-            unique.append(news)
-            seen.add(news["link"])
-
-    return unique
+    return all_news
 
 
-# ==============================
-# MAVZUNI ANIQLASH
-# ==============================
+# =========================================================
+# TAKRORIY YANGILIKLARNI NAZORAT QILISH
+# =========================================================
 
-def get_category(title, description=""):
-    text = (title + " " + description).lower()
+def load_posted():
+    if not os.path.exists(POSTED_FILE):
+        return []
 
-    for category, words in CATEGORY_WORDS.items():
-        if any(word in text for word in words):
-            return category
+    try:
+        with open(POSTED_FILE, "r", encoding="utf-8") as file:
+            data = json.load(file)
 
-    return "ЖАҲОН"
+        return data if isinstance(data, list) else []
+
+    except Exception:
+        return []
 
 
-# ==============================
-# RSS DAN RASM YUKLASH
-# ==============================
+def save_posted(posted):
+    posted = posted[-3000:]
 
-def get_rss_photo(image_url):
-    if not image_url:
+    with open(POSTED_FILE, "w", encoding="utf-8") as file:
+        json.dump(posted, file, ensure_ascii=False, indent=2)
+
+
+# =========================================================
+# RASM YUKLASH
+# =========================================================
+
+def download_image(url):
+    if not url:
         return None
 
     try:
-        data = download(image_url, timeout=30)
+        raw = request_url(url, timeout=20)
 
-        image = Image.open(BytesIO(data))
-        image.verify()
+        if len(raw) > 12 * 1024 * 1024:
+            return None
 
-        print("RSS rasmi topildi:", image_url)
+        image = Image.open(BytesIO(raw))
+        image.load()
+        image = image.convert("RGB")
 
-        return data
+        if image.width < 250 or image.height < 150:
+            return None
+
+        return image
 
     except Exception as error:
-        print("RSS rasmi yuklanmadi:", str(error))
+        logging.warning("RSS rasmi yuklanmadi: %s", error)
         return None
 
 
-# ==============================
-# WIKIMEDIA COMMONS
-# ==============================
+def commons_image(title):
+    try:
+        search_text = urllib.parse.quote(title[:100])
 
-def search_commons_image(title, category):
-    queries = []
-
-    # Avval sarlavha bo'yicha qidirish
-    words = re.findall(
-        r"[a-zA-Zа-яА-ЯёЁўқғҳЎҚҒҲ0-9]+",
-        title
-    )
-
-    stop_words = {
-        "ва", "бу", "учун", "билан", "ҳам",
-        "бир", "the", "and", "for", "with",
-        "from", "that", "ҳақида", "бўйича"
-    }
-
-    useful_words = [
-        word for word in words
-        if word.lower() not in stop_words and len(word) > 2
-    ]
-
-    if useful_words:
-        queries.append(" ".join(useful_words[:4]))
-
-    # Keyin mavzu bo'yicha qidirish
-    queries.append(
-        ENGLISH_CATEGORIES.get(category, "world news")
-    )
-
-    for query in queries:
-        try:
-            params = {
-                "action": "query",
-                "generator": "search",
-                "gsrsearch": "filetype:bitmap " + query,
-                "gsrnamespace": "6",
-                "gsrlimit": "8",
-                "prop": "imageinfo",
-                "iiprop": "url",
-                "iiurlwidth": "1200",
-                "format": "json"
-            }
-
-            url = (
-                "https://commons.wikimedia.org/w/api.php?"
-                + urllib.parse.urlencode(params)
-            )
-
-            data = json.loads(download(url).decode("utf-8"))
-            pages = data.get("query", {}).get("pages", {})
-
-            for page in pages.values():
-                info = page.get("imageinfo", [])
-
-                if not info:
-                    continue
-
-                image_url = info[0].get("thumburl")
-
-                if not image_url:
-                    continue
-
-                image_data = download(
-                    image_url,
-                    timeout=35
-                )
-
-                test = Image.open(BytesIO(image_data))
-                test.verify()
-
-                file_title = page.get(
-                    "title", ""
-                ).replace(" ", "_")
-
-                commons_link = (
-                    "https://commons.wikimedia.org/wiki/"
-                    + urllib.parse.quote(file_title)
-                )
-
-                print("Commons rasmi topildi:", file_title)
-
-                return image_data, commons_link
-
-        except Exception as error:
-            print(
-                "Commons qidiruv xatosi:",
-                query,
-                str(error)
-            )
-
-    return None, None
-
-
-# ==============================
-# SHRIFT
-# ==============================
-
-def load_font(size, bold=False):
-    paths = [
-        (
-            "/usr/share/fonts/truetype/dejavu/"
-            + ("DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf")
-        ),
-        (
-            "/usr/share/fonts/truetype/liberation2/"
-            + (
-                "LiberationSans-Bold.ttf"
-                if bold
-                else "LiberationSans-Regular.ttf"
-            )
+        api_url = (
+            "https://commons.wikimedia.org/w/api.php"
+            "?action=query"
+            "&generator=search"
+            "&gsrnamespace=6"
+            "&gsrlimit=8"
+            "&prop=imageinfo"
+            "&iiprop=url"
+            "&iiurlwidth=1400"
+            "&format=json"
+            "&gsrsearch=" + search_text
         )
+
+        data = json.loads(request_url(api_url).decode("utf-8"))
+
+        pages = data.get("query", {}).get("pages", {})
+
+        candidates = []
+
+        for page in pages.values():
+            image_info = page.get("imageinfo", [])
+
+            if not image_info:
+                continue
+
+            image_url = (
+                image_info[0].get("thumburl")
+                or image_info[0].get("url")
+            )
+
+            if image_url:
+                candidates.append(image_url)
+
+        random.shuffle(candidates)
+
+        for image_url in candidates[:5]:
+            image = download_image(image_url)
+
+            if image:
+                return image
+
+    except Exception as error:
+        logging.warning("Commons qidiruv xatosi: %s", error)
+
+    return None
+
+
+# =========================================================
+# BEPUL PROFESSIONAL RASM KARTASI YASASH
+# =========================================================
+
+def get_font(size, bold=False):
+    paths = [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+        if bold else
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+
+        "/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf"
+        if bold else
+        "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf"
     ]
 
     for path in paths:
-        try:
-            return ImageFont.truetype(path, size)
-        except Exception:
-            pass
+        if os.path.exists(path):
+            try:
+                return ImageFont.truetype(path, size)
+            except Exception:
+                pass
 
     return ImageFont.load_default()
 
 
-# ==============================
-# RASM DIZAYNI
-# ==============================
-
-def create_branded_image(image_data, title, category):
-    if image_data:
-        image = Image.open(
-            BytesIO(image_data)
-        ).convert("RGB")
-    else:
-        image = Image.new(
-            "RGB",
-            (1200, 675),
-            "#17283D"
-        )
-
-    image = ImageEnhance.Color(image).enhance(0.9)
-    image = ImageEnhance.Contrast(image).enhance(1.08)
-
-    width, height = image.size
-
-    if width == 0 or height == 0:
-        raise ValueError("Rasm o'lchami noto'g'ri")
-
-    ratio = max(1200 / width, 675 / height)
-
-    image = image.resize((
-        int(width * ratio),
-        int(height * ratio)
-    ))
-
-    left = (image.width - 1200) // 2
-    top = (image.height - 675) // 2
-
-    image = image.crop((
-        left,
-        top,
-        left + 1200,
-        top + 675
-    ))
-
-    overlay = Image.new(
-        "RGBA",
-        (1200, 675),
-        (0, 0, 0, 0)
-    )
-
-    overlay_draw = ImageDraw.Draw(overlay)
-
-    for y in range(300, 675):
-        alpha = int(225 * (y - 300) / 375)
-
-        overlay_draw.line(
-            (0, y, 1200, y),
-            fill=(5, 12, 22, alpha)
-        )
-
-    overlay_draw.rounded_rectangle(
-        (40, 35, 390, 105),
-        radius=18,
-        fill=(8, 18, 30, 225)
-    )
-
-    image = Image.alpha_composite(
-        image.convert("RGBA"),
-        overlay
-    )
-
-    draw = ImageDraw.Draw(image)
-
-    draw.text(
-        (65, 48),
-        "GLOBUS NEWS",
-        font=load_font(36, True),
-        fill="#FFFFFF"
-    )
-
-    draw.rounded_rectangle(
-        (55, 430, 330, 480),
-        radius=12,
-        fill="#D6B66D"
-    )
-
-    draw.text(
-        (75, 440),
-        category,
-        font=load_font(22, True),
-        fill="#152238"
-    )
-
-    font = load_font(38, True)
-    words = title.split()
-
+def wrap_text(draw, text, font, max_width):
+    words = text.split()
     lines = []
     current = ""
 
     for word in words:
         test = (current + " " + word).strip()
 
-        if draw.textbbox((0, 0), test, font=font)[2] > 1080:
+        if draw.textbbox((0, 0), test, font=font)[2] <= max_width:
+            current = test
+        else:
             if current:
                 lines.append(current)
-
             current = word
-        else:
-            current = test
 
     if current:
         lines.append(current)
 
-    y = 500
+    return lines
 
-    for line in lines[:2]:
+
+def make_news_image(news):
+    width, height = 1280, 720
+
+    background = download_image(news.get("image", ""))
+
+    if background is None:
+        background = commons_image(news["title"])
+
+    if background is None:
+        background = Image.new(
+            "RGB",
+            (width, height),
+            (20, 30, 48)
+        )
+
+    background = background.resize(
+        (width, height),
+        Image.Resampling.LANCZOS
+    )
+
+    background = ImageEnhance.Color(background).enhance(0.8)
+    background = ImageEnhance.Contrast(background).enhance(1.1)
+    background = background.filter(ImageFilter.GaussianBlur(0.5))
+
+    overlay = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    draw_overlay = ImageDraw.Draw(overlay)
+
+    for y in range(height):
+        alpha = int(40 + (y / height) * 190)
+        draw_overlay.line(
+            (0, y, width, y),
+            fill=(5, 12, 25, alpha)
+        )
+
+    background = Image.alpha_composite(
+        background.convert("RGBA"),
+        overlay
+    )
+
+    draw = ImageDraw.Draw(background)
+
+    # Yuqori brend paneli
+    draw.rounded_rectangle(
+        (55, 45, 410, 112),
+        radius=18,
+        fill=(190, 25, 35, 245)
+    )
+
+    brand_font = get_font(34, True)
+    draw.text(
+        (78, 58),
+        "GLOBUS NEWS",
+        font=brand_font,
+        fill=(255, 255, 255)
+    )
+
+    # Yangilik sarlavhasi
+    title = to_cyrillic(news["title"])
+    title = title[:180]
+
+    title_font = get_font(51, True)
+    lines = wrap_text(draw, title, title_font, 1120)[:4]
+
+    y = 390
+
+    for line in lines:
         draw.text(
-            (58, y),
+            (65, y),
             line,
-            font=font,
-            fill="#FFFFFF",
-            stroke_width=1,
-            stroke_fill="#111111"
+            font=title_font,
+            fill=(255, 255, 255),
+            stroke_width=2,
+            stroke_fill=(0, 0, 0)
         )
 
-        y += 50
+        y += 66
 
-    if not image_data:
-        draw.text(
-            (850, 48),
-            "RASМ TOPILMADI",
-            font=load_font(20, True),
-            fill="#FFD36B"
-        )
+    # Pastki panel
+    draw.rectangle(
+        (0, 665, width, height),
+        fill=(180, 20, 35, 235)
+    )
+
+    footer_font = get_font(25, True)
 
     draw.text(
-        (58, 635),
-        "DUNYO XABARLARI",
-        font=load_font(19, True),
-        fill="#E7E7E7"
+        (65, 680),
+        "ЭНГ СЎНГГИ ХАБАРЛАР",
+        font=footer_font,
+        fill=(255, 255, 255)
     )
 
     output = BytesIO()
-
-    image.convert("RGB").save(
+    background.convert("RGB").save(
         output,
         format="JPEG",
-        quality=88
+        quality=88,
+        optimize=True
     )
 
     output.seek(0)
+    output.name = "globus_news.jpg"
 
     return output
 
 
-# ==============================
-# TELEGRAMGA RASM YUBORISH
-# ==============================
+# =========================================================
+# TELEGRAM API
+# =========================================================
 
-def send_photo(photo, caption):
-    url = (
-        f"https://api.telegram.org/bot"
-        f"{BOT_TOKEN}/sendPhoto"
-    )
+def telegram_request(method, fields=None, photo=None):
+    url = f"https://api.telegram.org/bot{BOT_TOKEN}/{method}"
 
-    boundary = "----GlobusBoundary" + uuid.uuid4().hex
-    body = BytesIO()
+    if photo is None:
+        body = urllib.parse.urlencode(fields or {}).encode("utf-8")
 
-    def add_field(name, value):
-        body.write(f"--{boundary}\r\n".encode())
-
-        body.write(
-            (
-                f'Content-Disposition: form-data; '
-                f'name="{name}"\r\n\r\n'
-            ).encode()
+        request = urllib.request.Request(
+            url,
+            data=body,
+            headers={
+                "Content-Type": "application/x-www-form-urlencoded"
+            }
         )
 
-        body.write(str(value).encode("utf-8"))
-        body.write(b"\r\n")
+    else:
+        boundary = "----GlobusNewsBoundary" + str(int(time.time() * 1000))
+        body = bytearray()
 
-    add_field("chat_id", CHANNEL_ID)
-    add_field("caption", caption)
-    add_field("parse_mode", "HTML")
+        for key, value in (fields or {}).items():
+            body.extend(f"--{boundary}\r\n".encode())
+            body.extend(
+                f'Content-Disposition: form-data; name="{key}"\r\n\r\n'.encode()
+            )
+            body.extend(str(value).encode("utf-8"))
+            body.extend(b"\r\n")
 
-    body.write(f"--{boundary}\r\n".encode())
+        body.extend(f"--{boundary}\r\n".encode())
+        body.extend(
+            b'Content-Disposition: form-data; name="photo"; filename="news.jpg"\r\n'
+        )
+        body.extend(b"Content-Type: image/jpeg\r\n\r\n")
+        body.extend(photo.getvalue())
+        body.extend(b"\r\n")
+        body.extend(f"--{boundary}--\r\n".encode())
 
-    body.write(
-        b'Content-Disposition: form-data; '
-        b'name="photo"; filename="globus.jpg"\r\n'
-    )
-
-    body.write(b"Content-Type: image/jpeg\r\n\r\n")
-    body.write(photo.getvalue())
-    body.write(b"\r\n")
-    body.write(f"--{boundary}--\r\n".encode())
-
-    request = urllib.request.Request(
-        url,
-        data=body.getvalue(),
-        headers={
-            "Content-Type":
-            f"multipart/form-data; boundary={boundary}"
-        }
-    )
-
-    response = download_request(request, 60)
-
-    result = json.loads(response.decode("utf-8"))
-
-    if not result.get("ok"):
-        raise Exception(
-            "Telegram sendPhoto xatosi: " + str(result)
+        request = urllib.request.Request(
+            url,
+            data=bytes(body),
+            headers={
+                "Content-Type": f"multipart/form-data; boundary={boundary}"
+            }
         )
 
-
-def download_request(request, timeout=30):
-    with urllib.request.urlopen(
-        request,
-        timeout=timeout
-    ) as response:
-        return response.read()
-
-
-# ==============================
-# TELEGRAM MATN YUBORISH
-# ==============================
-
-def send_message(message):
-    url = (
-        f"https://api.telegram.org/bot"
-        f"{BOT_TOKEN}/sendMessage"
-    )
-
-    data = urllib.parse.urlencode({
-        "chat_id": CHANNEL_ID,
-        "text": message,
-        "parse_mode": "HTML",
-        "disable_web_page_preview": "true"
-    }).encode("utf-8")
-
-    request = urllib.request.Request(
-        url,
-        data=data,
-        headers=HEADERS
-    )
-
-    result = json.loads(
-        download_request(request, 30).decode("utf-8")
-    )
-
-    if not result.get("ok"):
-        raise Exception(
-            "Telegram sendMessage xatosi: " + str(result)
-        )
-
-
-# ==============================
-# YUBORILGAN XABARLAR TARIXI
-# ==============================
-
-def load_posted():
     try:
-        with open(
-            POSTED_FILE,
-            "r",
-            encoding="utf-8"
-        ) as file:
-            data = json.load(file)
+        with urllib.request.urlopen(request, timeout=40) as response:
+            result = json.loads(response.read().decode("utf-8"))
 
-            if isinstance(data, list):
-                return data
+        if not result.get("ok"):
+            raise RuntimeError(result)
 
-            return []
-
-    except FileNotFoundError:
-        return []
+        return result
 
     except Exception as error:
-        print("posted.json o'qish xatosi:", error)
-        return []
+        logging.error("Telegram API xatosi: %s", error)
+        raise
 
 
-def save_posted(posted):
-    # Oxirgi 3000 ta havolani saqlash
-    posted = posted[-3000:]
+# =========================================================
+# YANGILIK MATNINI TAYYORLASH
+# =========================================================
 
-    with open(
-        POSTED_FILE,
-        "w",
-        encoding="utf-8"
-    ) as file:
-        json.dump(
-            posted,
-            file,
-            ensure_ascii=False,
-            indent=2
+def create_caption(news):
+    title = to_cyrillic(news["title"][:120])
+    description = to_cyrillic(news["description"][:280])
+    source = news["source"]
+
+    caption = (
+        f"📰 {title}\n\n"
+        f"{description}\n\n"
+        f"📌 Манба: {source}\n"
+        f"🌐 Батафсил: {news['link']}\n\n"
+        f"🔔 @globus_xabarlar"
+    )
+
+    # Telegram rasm ostidagi matn chegarasi
+    if len(caption) > 1000:
+        description = description[:150]
+        caption = (
+            f"📰 {title}\n\n"
+            f"{description}\n\n"
+            f"📌 Манба: {source}\n"
+            f"🌐 {news['link']}\n\n"
+            f"🔔 @globus_xabarlar"
         )
 
+    return caption
 
-# ==============================
+
+def publish_news(news):
+    caption = create_caption(news)
+
+    try:
+        image = make_news_image(news)
+
+        telegram_request(
+            "sendPhoto",
+            fields={
+                "chat_id": CHANNEL_ID,
+                "caption": caption
+            },
+            photo=image
+        )
+
+        logging.info("MUVAFFAQIYAT: rasm va yangilik joylandi")
+
+    except Exception as photo_error:
+        logging.warning(
+            "Rasm bilan yuborilmadi, matn yuborish sinab ko'riladi: %s",
+            photo_error
+        )
+
+        telegram_request(
+            "sendMessage",
+            fields={
+                "chat_id": CHANNEL_ID,
+                "text": caption,
+                "disable_web_page_preview": "false"
+            }
+        )
+
+        logging.info("MUVAFFAQIYAT: matnli yangilik joylandi")
+
+
+# =========================================================
 # ASOSIY AGENT
-# ==============================
+# =========================================================
 
 def main():
-    print("================================")
-    print("GLOBUS NEWS AGENT ISHGA TUSHDI")
-    print("================================")
+    logging.info("======================================")
+    logging.info("GLOBUS NEWS AGENT ISHGA TUSHDI")
+    logging.info("======================================")
 
     posted = load_posted()
     posted_set = set(posted)
 
     news_list = get_news()
 
-    print("Jami topilgan yangiliklar:", len(news_list))
-
     if not news_list:
-        print("RSS manbalaridan yangilik olinmadi.")
+        logging.info("Hozircha yangi yangilik topilmadi")
+        save_posted(posted)
         return
 
-    count = 0
+    new_news = [
+        news for news in news_list
+        if news["link"] not in posted_set
+    ]
 
-    for news in news_list:
-        if count >= MAX_POSTS:
+    logging.info("Yangi yangiliklar: %s", len(new_news))
+
+    published_count = 0
+
+    for news in new_news:
+        if published_count >= MAX_POSTS_PER_RUN:
             break
 
-        link = news["link"]
-
-        if link in posted_set:
-            continue
-
-        print("--------------------------------")
-        print("Yangilik:", news["title"])
-
-        category = get_category(
-            news["title"],
-            news["description"]
-        )
-
-        image_data = get_rss_photo(
-            news.get("image_url")
-        )
-
-        commons_link = None
-
-        if not image_data:
-            image_data, commons_link = search_commons_image(
-                news["title"],
-                category
-            )
-
-        branded_image = create_branded_image(
-            image_data,
-            news["title"],
-            category
-        )
-
-        title = html.escape(news["title"])
-        description = html.escape(
-            news["description"][:350]
-        )
-
-        source = html.escape(news["source"])
-        safe_link = html.escape(link, quote=True)
-
-        caption = (
-            f"🌍 <b>GLOBUS NEWS</b>\n\n"
-            f"📰 <b>{title}</b>\n\n"
-            f"{description}\n\n"
-            f"📌 Манба: {source}\n"
-            f"🔗 <a href=\"{safe_link}\">Батафсил</a>\n"
-        )
-
-        if commons_link:
-            safe_commons = html.escape(
-                commons_link,
-                quote=True
-            )
-
-            caption += (
-                f"📷 <a href=\"{safe_commons}\">"
-                f"Сурат манбаси</a>\n"
-            )
-
-        caption += (
-            "\n🌐 <b>GLOBUS NEWS — Дунё хабарлари</b>"
-        )
-
-        # Telegram rasmli xabar caption limiti
-        caption = caption[:1000]
-
         try:
-            send_photo(branded_image, caption)
+            logging.info("Tayyorlanmoqda: %s", news["title"])
 
-            posted.append(link)
-            posted_set.add(link)
+            publish_news(news)
+
+            posted.append(news["link"])
+            posted_set.add(news["link"])
+
             save_posted(posted)
 
-            count += 1
-
-            print(
-                "MUVAFFAQIYAT: rasmli xabar yuborildi:",
-                news["title"]
-            )
+            published_count += 1
+            time.sleep(3)
 
         except Exception as error:
-            print(
-                "RASM YUBORISH XATOSI:",
-                str(error)
+            logging.error(
+                "YANGILIK JOYLASHDA XATO: %s",
+                error
             )
 
-            # Rasm yuborilmasa, matnli xabar yuborib ko'rish
-            try:
-                send_message(caption)
+    save_posted(posted)
 
-                posted.append(link)
-                posted_set.add(link)
-                save_posted(posted)
-
-                count += 1
-
-                print(
-                    "MUVAFFAQIYAT: matnli xabar yuborildi:",
-                    news["title"]
-                )
-
-            except Exception as text_error:
-                print(
-                    "TELEGRAM YUBORISH XATOSI:",
-                    str(text_error)
-                )
-
-    print("================================")
-    print("JAMI JOYLANGAN XABARLAR:", count)
-    print("GLOBUS NEWS AGENT TUGADI")
-    print("================================")
+    logging.info("======================================")
+    logging.info("JAMI JOYLANGAN XABARLAR: %s", published_count)
+    logging.info("GLOBUS NEWS AGENT ISHINI YAKUNLADI")
+    logging.info("======================================")
 
 
 if __name__ == "__main__":
