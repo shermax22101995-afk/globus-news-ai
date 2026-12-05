@@ -10,7 +10,6 @@ import xml.etree.ElementTree as ET
 BOT_TOKEN = os.environ["BOT_TOKEN"].strip()
 CHANNEL_ID = os.environ["CHANNEL_ID"].strip()
 
-
 FEEDS = [
     {
         "url": "https://www.bbc.com/uzbek/index.xml",
@@ -25,7 +24,6 @@ FEEDS = [
         "source": "Gazeta.uz"
     },
 ]
-
 
 STATE_FILE = "posted.json"
 MAX_POSTS = 15
@@ -42,8 +40,6 @@ def get_tag(element, name):
         if child.tag.split("}")[-1].lower() == name.lower():
             return child.text or ""
     return ""
-
-
 
 
 def get_news():
@@ -68,6 +64,7 @@ def get_news():
                 description = clean_text(
                     get_tag(item, "description")
                     or get_tag(item, "summary")
+                    or get_tag(item, "encoded")
                 )
 
                 link = get_tag(item, "link")
@@ -118,10 +115,7 @@ def get_news():
             print("Манба хатоси:", feed_url, error)
 
 
-
-
-
-send_news(news, message)
+def send_telegram(message):
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
 
     data = urllib.parse.urlencode({
@@ -141,18 +135,17 @@ send_news(news, message)
 
 
 def send_news(news, message):
-    media_url = news.get("video") or news.get("image")
-
-    if not media_url:
-        send_telegram(message)
-        return
-
     if news.get("video"):
         method = "sendVideo"
         media_field = "video"
-    else:
+        media_url = news["video"]
+    elif news.get("image"):
         method = "sendPhoto"
         media_field = "photo"
+        media_url = news["image"]
+    else:
+        send_telegram(message)
+        return
 
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/{method}"
 
@@ -180,7 +173,6 @@ def send_news(news, message):
         send_telegram(message)
 
 
-
 def main():
     try:
         with open(STATE_FILE, "r", encoding="utf-8") as file:
@@ -195,7 +187,7 @@ def main():
             continue
 
         safe_title = html.escape(news["title"])
-        safe_description = html.escape(news["description"][:700])
+        safe_description = html.escape(news["description"][:450])
         safe_link = html.escape(news["link"], quote=True)
         safe_source = html.escape(news["source"])
 
@@ -209,7 +201,7 @@ def main():
         )
 
         try:
-            send_telegram(message)
+            send_news(news, message)
         except Exception as error:
             print("Telegramga yuborishda xato:", error)
             continue
@@ -231,3 +223,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
