@@ -92,15 +92,16 @@ def get_news():
 
 
 
+
 def send_telegram(message):
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
 
-   data = urllib.parse.urlencode({
-    "chat_id": CHANNEL_ID,
-    "text": message,
-    "parse_mode": "HTML",
-    "disable_web_page_preview": "true"
-}).encode()
+    data = urllib.parse.urlencode({
+        "chat_id": CHANNEL_ID,
+        "text": message,
+        "parse_mode": "HTML",
+        "disable_web_page_preview": "true"
+    }).encode()
 
     request = urllib.request.Request(url, data=data)
 
@@ -109,6 +110,8 @@ def send_telegram(message):
 
     if not result.get("ok"):
         raise RuntimeError("Telegram xatosi: " + str(result))
+
+
 
 
 def main():
@@ -124,21 +127,19 @@ def main():
         if news["link"] in posted:
             continue
 
-      
-safe_title = html.escape(news["title"])
-safe_description = html.escape(news["description"][:700])
-safe_link = html.escape(news["link"], quote=True)
-safe_source = html.escape(news["source"])
+        safe_title = html.escape(news["title"])
+        safe_description = html.escape(news["description"][:700])
+        safe_link = html.escape(news["link"], quote=True)
+        safe_source = html.escape(news["source"])
 
-message = (
-    "🌍 <b>GLOBUS NEWS</b>\n\n"
-    f"📰 <b>{safe_title}</b>\n\n"
-    f"{safe_description}\n\n"
-    f'📌 Манба: <b>{safe_source} хабар беришича</b>\n\n'
-    f'🔗 <a href="{safe_link}">Батафсил</a>\n\n'
-    "🌐 GLOBUS NEWS — Дунё хабарлари"
-)
-
+        message = (
+            "🌍 <b>GLOBUS NEWS</b>\n\n"
+            f"📰 <b>{safe_title}</b>\n\n"
+            f"{safe_description}\n\n"
+            f"📌 Манба: <b>{safe_source} хабар беришича</b>\n\n"
+            f'🔗 <a href="{safe_link}">Батафсил</a>\n\n'
+            "🌐 GLOBUS NEWS — Дунё хабарлари"
+        )
 
         try:
             send_telegram(message)
