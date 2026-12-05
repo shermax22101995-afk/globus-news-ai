@@ -1,15 +1,14 @@
 
 import os
-import json
 import re
+import json
 import html
 import uuid
-import random
 import urllib.request
 import urllib.parse
 import xml.etree.ElementTree as ET
 from io import BytesIO
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageEnhance
 
 BOT_TOKEN = os.environ["BOT_TOKEN"].strip()
 CHANNEL_ID = os.environ["CHANNEL_ID"].strip()
@@ -18,48 +17,54 @@ MAX_POSTS = 15
 POSTED_FILE = "posted.json"
 
 FEEDS = [
-    {
-        "url": "https://www.bbc.com/uzbek/index.xml",
-        "source": "BBC Ўзбек хизмати"
-    },
-    {
-        "url": "https://kun.uz/news/rss",
-        "source": "Kun.uz"
-    },
-    {
-        "url": "https://www.gazeta.uz/uz/rss/",
-        "source": "Gazeta.uz"
-    }
+    {"url": "https://www.bbc.com/uzbek/index.xml", "source": "BBC Ўзбек хизмати"},
+    {"url": "https://kun.uz/news/rss", "source": "Kun.uz"},
+    {"url": "https://www.gazeta.uz/uz/rss/", "source": "Gazeta.uz"}
 ]
 
-# Har bir yo'nalish uchun alohida ranglar
-THEMES = {
+HEADERS = {
+    "User-Agent": "GlobusNewsBot/1.0 (news image search)"
+}
+
+CATEGORY_WORDS = {
     "СИЁСАТ": [
-        ("#101C36", "#263F68", "#D7B66D"),
-        ("#18233D", "#344D70", "#E4C47C"),
-        ("#111827", "#31445E", "#C9A96E")
+        "президент", "ҳукумат", "парламент", "вазир",
+        "сиёсат", "сайлов", "дипломат", "давлат раҳбари",
+        "уруш", "музокара", "санкция", "president",
+        "government", "election", "minister"
     ],
     "ИҚТИСОДИЁТ": [
-        ("#102D2A", "#17665A", "#E5C66E"),
-        ("#163B35", "#267568", "#C8E0A0"),
-        ("#102E38", "#236477", "#E9C46A")
+        "иқтисод", "доллар", "сўм", "инфляция", "банк",
+        "бизнес", "нарх", "савдо", "инвестиция", "бозор",
+        "экспорт", "импорт", "economy", "market", "bank",
+        "business", "price"
     ],
     "СПОРТ": [
-        ("#142C24", "#27734A", "#F5D76E"),
-        ("#172D40", "#26718A", "#F1C75B"),
-        ("#252044", "#574A91", "#F2D078")
+        "футбол", "спорт", "чемпион", "ўйин", "мусобақа",
+        "терма жамоа", "гол", "тренер", "олимпиада",
+        "бокс", "теннис", "football", "sport", "match"
     ],
     "ТЕХНОЛОГИЯ": [
-        ("#171936", "#343B78", "#69D9E8"),
-        ("#101F35", "#245B83", "#8AE3D4"),
-        ("#211A3D", "#51428B", "#A5D8F3")
-    ],
-    "ЖАҲОН": [
-        ("#17283D", "#315777", "#E6C77A"),
-        ("#142B3B", "#286276", "#D8E6E8"),
-        ("#20243D", "#46547A", "#E6C77A")
+        "технология", "сунъий интеллект", "робот",
+        "компьютер", "смартфон", "интернет", "илова",
+        "кибер", "нейротармоқ", "technology", "artificial intelligence",
+        "google", "apple"
     ]
 }
+
+ENGLISH_CATEGORIES = {
+    "СИЁСАТ": "politics government parliament diplomacy",
+    "ИҚТИСОДИЁТ": "economy business finance market",
+    "СПОРТ": "sports football stadium",
+    "ТЕХНОЛОГИЯ": "technology computer artificial intelligence",
+    "ЖАҲОН": "world news international"
+}
+
+
+def request_url(url, timeout=25):
+    req = urllib.request.Request(url, headers=HEADERS)
+    with urllib.request.urlopen(req, timeout=timeout) as response:
+        return response.read()
 
 
 def clean_text(value):
@@ -67,8 +72,7 @@ def clean_text(value):
         return ""
     value = html.unescape(value)
     value = re.sub(r"<[^>]+>", " ", value)
-    value = re.sub(r"\s+", " ", value)
-    return value.strip()
+    return re.sub(r"\s+", " ", value).strip()
 
 
 def get_tag(element, name):
@@ -78,23 +82,27 @@ def get_tag(element, name):
     return None
 
 
+def get_category(title):
+    text = title.lower()
+
+    for category, words in CATEGORY_WORDS.items():
+        if any(word in text for word in words):
+            return category
+
+    return "ЖАҲОН"
+
+
 def get_news():
-    all_news = []
+    news_list = []
 
     for feed in FEEDS:
         try:
-            request = urllib.request.Request(
-                feed["url"],
-                headers={"User-Agent": "Mozilla/5.0"}
-            )
-
-            with urllib.request.urlopen(request, timeout=20) as response:
-                root = ET.fromstring(response.read())
+            root = ET.fromstring(request_url(feed["url"]))
 
             items = [
                 item for item in root.iter()
-                if item.tag.lower().endswith("item") or
-                item.tag.lower().endswith("entry")
+                if item.tag.lower().endswith("item")
+                or item.tag.lower().endswith("entry")
             ]
 
             for item in items:
@@ -106,71 +114,115 @@ def get_news():
                     title_tag.text if title_tag is not None else ""
                 )
 
+                link = ""
                 if link_tag is not None:
                     link = (
                         link_tag.attrib.get("href")
                         or link_tag.text
                         or ""
-                    )
-                else:
-                    link = ""
-
-                link = link.strip()
+                    ).strip()
 
                 description = clean_text(
                     desc_tag.text if desc_tag is not None else ""
                 )
 
-                if not title or not link:
-                    continue
-
-                all_news.append({
-                    "title": title,
-                    "description": description,
-                    "link": link,
-                    "source": feed["source"]
-                })
+                if title and link:
+                    news_list.append({
+                        "title": title,
+                        "description": description,
+                        "link": link,
+                        "source": feed["source"]
+                    })
 
         except Exception as error:
             print("RSS xatosi:", feed["source"], error)
 
-    return all_news
+    return news_list
 
 
-def get_category(title):
-    text = title.lower()
+def search_commons_image(title, category):
+    """
+    Wikimedia Commons bazasidan yangilik mavzusiga
+    mos surat qidiradi. API token talab qilmaydi.
+    """
 
-    categories = {
-        "СИЁСАТ": [
-            "президент", "ҳукумат", "парламент", "вазир",
-            "сиёсат", "сайлов", "дипломат", "давлат раҳбари",
-            "шартнома", "санкция", "уруш", "музокара",
-            "president", "government", "election", "minister"
-        ],
-        "ИҚТИСОДИЁТ": [
-            "иқтисод", "доллар", "сўм", "инфляция", "банк",
-            "бизнес", "нарх", "савдо", "инвестиция", "бозор",
-            "акция", "иқтисодий", "экспорт", "импорт",
-            "economy", "market", "bank", "business", "price"
-        ],
-        "СПОРТ": [
-            "футбол", "спорт", "чемпион", "ўйин", "мусобақа",
-            "терма жамоа", "гол", "тренер", "олимпиада",
-            "бокс", "теннис", "football", "sport", "match"
-        ],
-        "ТЕХНОЛОГИЯ": [
-            "технология", "сунъий интеллект", "робот",
-            "компьютер", "смартфон", "интернет", "илова",
-            "кибер", "нейротармоқ", "ai", "technology",
-            "artificial intelligence", "google", "apple"
+    try:
+        # Sarlavhadagi keraksiz so'zlarni olib tashlash
+        words = re.findall(r"[a-zA-Zа-яА-ЯёЁўқғҳЎҚҒҲ0-9]+", title)
+
+        stop_words = {
+            "ва", "бу", "учун", "билан", "ҳам", "бир",
+            "the", "and", "for", "with", "from", "that",
+            "ҳақида", "бўйича", "янги", "энди"
+        }
+
+        useful_words = [
+            word for word in words
+            if word.lower() not in stop_words and len(word) > 2
         ]
-    }
 
-    for category, keywords in categories.items():
-        if any(word in text for word in keywords):
-            return category
+        # Qidiruv so'rovi
+        title_query = " ".join(useful_words[:5])
+        category_query = ENGLISH_CATEGORIES.get(category, "world news")
 
-    return "ЖАҲОН"
+        queries = []
+
+        if title_query:
+            queries.append(title_query)
+
+        queries.append(category_query)
+
+        for query in queries:
+            params = {
+                "action": "query",
+                "generator": "search",
+                "gsrsearch": "filetype:bitmap " + query,
+                "gsrnamespace": "6",
+                "gsrlimit": "10",
+                "prop": "imageinfo",
+                "iiprop": "url",
+                "iiurlwidth": "1200",
+                "format": "json"
+            }
+
+            url = (
+                "https://commons.wikimedia.org/w/api.php?"
+                + urllib.parse.urlencode(params)
+            )
+
+            data = json.loads(request_url(url).decode("utf-8"))
+            pages = data.get("query", {}).get("pages", {})
+
+            for page in pages.values():
+                info = page.get("imageinfo", [])
+
+                if not info:
+                    continue
+
+                image_url = info[0].get("thumburl")
+                if not image_url:
+                    continue
+
+                image_data = request_url(image_url, timeout=35)
+
+                # Rasm haqiqatan ochilishini tekshirish
+                test_image = Image.open(BytesIO(image_data))
+                test_image.verify()
+
+                file_title = page.get("title", "").replace(" ", "_")
+                commons_link = (
+                    "https://commons.wikimedia.org/wiki/"
+                    + urllib.parse.quote(file_title)
+                )
+
+                print("Surat topildi:", file_title)
+
+                return image_data, commons_link
+
+    except Exception as error:
+        print("Wikimedia qidiruv xatosi:", error)
+
+    return None, None
 
 
 def load_font(size, bold=False):
@@ -193,158 +245,83 @@ def load_font(size, bold=False):
     return ImageFont.load_default()
 
 
-def draw_background(draw, category, color1, color2, accent):
-    draw.rectangle((0, 0, 1200, 675), fill=color1)
+def create_branded_image(image_data, title, category):
+    """
+    Topilgan suratni GLOBUS NEWS dizaynida bezaydi.
+    """
 
-    # O'ng tomonda dekorativ yorug'lik shakllari
-    draw.ellipse((720, -180, 1320, 420), fill=color2)
-    draw.ellipse((830, 280, 1300, 750), fill=color1)
-
-    if category == "СИЁСАТ":
-        # Parlament binosi
-        draw.rectangle((820, 350, 1110, 510), fill="#D8DCE3")
-        draw.polygon(
-            [(790, 350), (965, 235), (1140, 350)],
-            fill=accent
-        )
-        draw.rectangle((790, 340, 1140, 365), fill="#F0E7D1")
-
-        for x in range(830, 1100, 55):
-            draw.rectangle((x, 375, x + 22, 495), fill="#52647B")
-            draw.polygon(
-                [(x - 8, 375), (x + 11, 345), (x + 30, 375)],
-                fill="#E7E0D1"
-            )
-
-        draw.rectangle((780, 510, 1150, 530), fill=accent)
-
-    elif category == "ИҚТИСОДИЁТ":
-        # O'suvchi moliyaviy grafik
-        draw.line(
-            [(760, 490), (820, 430), (880, 455),
-             (945, 350), (1010, 375), (1100, 250)],
-            fill=accent,
-            width=13,
-            joint="curve"
-        )
-
-        for x, height in [(790, 100), (870, 160), (950, 220), (1030, 290)]:
-            draw.rounded_rectangle(
-                (x, 520 - height, x + 38, 520),
-                radius=8,
-                fill="#A8D6C6"
-            )
-
-        draw.ellipse((970, 120, 1110, 260), outline=accent, width=12)
-        draw.text((1000, 155), "$", font=load_font(80, True), fill=accent)
-
-    elif category == "СПОРТ":
-        # Stadion va futbol to'pi
-        draw.polygon(
-            [(730, 430), (1180, 430), (1100, 590), (800, 590)],
-            fill="#287A4C"
-        )
-        draw.line((950, 430, 950, 590), fill="#E5F1E8", width=5)
-        draw.ellipse((870, 460, 1030, 620), outline="#E5F1E8", width=5)
-
-        draw.ellipse((930, 240, 1090, 400), fill="#F5F5F0")
-        draw.polygon(
-            [(990, 270), (1025, 285), (1015, 325),
-             (975, 325), (960, 290)],
-            fill="#202A35"
-        )
-        draw.line((990, 270, 960, 290), fill="#202A35", width=8)
-        draw.line((1025, 285, 1065, 270), fill="#202A35", width=8)
-        draw.line((1015, 325, 1040, 365), fill="#202A35", width=8)
-
-    elif category == "ТЕХНОЛОГИЯ":
-        # Mikrosxema va robot ko'zi
-        draw.rounded_rectangle(
-            (825, 240, 1090, 490),
-            radius=35,
-            fill="#222B58",
-            outline=accent,
-            width=8
-        )
-        draw.rounded_rectangle(
-            (875, 295, 1040, 430),
-            radius=20,
-            fill="#11182D",
-            outline="#8AE3E8",
-            width=5
-        )
-        draw.ellipse((910, 330, 970, 390), fill=accent)
-        draw.ellipse((985, 330, 1045, 390), fill="#8AE3E8")
-
-        for x in range(850, 1070, 45):
-            draw.line((x, 205, x, 240), fill=accent, width=7)
-            draw.line((x, 490, x, 525), fill=accent, width=7)
-
-        for y in range(270, 470, 45):
-            draw.line((790, y, 825, y), fill=accent, width=7)
-            draw.line((1090, y, 1125, y), fill=accent, width=7)
-
+    if image_data:
+        image = Image.open(BytesIO(image_data)).convert("RGB")
     else:
-        # Yer shari va globus
-        draw.ellipse(
-            (800, 190, 1120, 510),
-            fill="#1B6680",
-            outline="#A7DCE6",
-            width=8
+        # Surat topilmasa zaxira fon
+        image = Image.new("RGB", (1200, 675), "#17283D")
+
+    # 1200x675 formatiga moslashtirish
+    image = ImageEnhance.Color(image).enhance(0.9)
+    image = ImageEnhance.Contrast(image).enhance(1.08)
+
+    width, height = image.size
+    ratio = max(1200 / width, 675 / height)
+
+    image = image.resize((
+        int(width * ratio),
+        int(height * ratio)
+    ))
+
+    left = (image.width - 1200) // 2
+    top = (image.height - 675) // 2
+
+    image = image.crop((left, top, left + 1200, top + 675))
+
+    # Pastki qismga qoramtir gradient
+    overlay = Image.new("RGBA", (1200, 675), (0, 0, 0, 0))
+    draw_overlay = ImageDraw.Draw(overlay)
+
+    for y in range(300, 675):
+        alpha = int(220 * (y - 300) / 375)
+        draw_overlay.rectangle(
+            (0, y, 1200, y + 1),
+            fill=(5, 12, 22, alpha)
         )
-        draw.arc((835, 190, 1085, 510), 0, 360, fill="#B9E3E8", width=5)
-        draw.arc((800, 260, 1120, 440), 0, 360, fill="#B9E3E8", width=5)
-        draw.arc((850, 190, 1070, 510), 90, 270, fill="#B9E3E8", width=5)
 
-        # Xarita nuqtalari
-        for x, y in [(900, 280), (1010, 330), (950, 410), (1050, 250)]:
-            draw.ellipse((x, y, x + 18, y + 18), fill=accent)
-
-
-def create_news_image(news):
-    category = get_category(news["title"])
-    color1, color2, accent = random.choice(THEMES[category])
-
-    image = Image.new("RGB", (1200, 675), color1)
-    draw = ImageDraw.Draw(image)
-
-    draw_background(draw, category, color1, color2, accent)
-
-    # Chap tomonda matn uchun qoramtir panel
-    draw.rounded_rectangle(
-        (45, 45, 720, 625),
-        radius=28,
-        fill="#101722"
+    # Yuqoridagi brend tasmasi
+    draw_overlay.rounded_rectangle(
+        (40, 35, 390, 105),
+        radius=18,
+        fill=(8, 18, 30, 220)
     )
 
-    # Brend
+    image = Image.alpha_composite(
+        image.convert("RGBA"),
+        overlay
+    )
+
+    draw = ImageDraw.Draw(image)
+
+    # Brend nomi
     draw.text(
-        (85, 75),
+        (65, 48),
         "GLOBUS NEWS",
-        font=load_font(38, True),
+        font=load_font(36, True),
         fill="#FFFFFF"
     )
 
-    draw.rectangle((85, 135, 300, 143), fill=accent)
-
     # Kategoriya
     draw.rounded_rectangle(
-        (85, 175, 330, 225),
-        radius=15,
-        fill=accent
+        (55, 440, 310, 490),
+        radius=12,
+        fill="#D6B66D"
     )
 
     draw.text(
-        (105, 184),
+        (75, 449),
         category,
         font=load_font(23, True),
-        fill="#111827"
+        fill="#152238"
     )
 
-    # Sarlavhani qatorlarga ajratish
-    title = news["title"]
-    font = load_font(43, True)
-
+    # Sarlavha qatorlarga bo'linadi
+    font = load_font(39, True)
     words = title.split()
     lines = []
     current = ""
@@ -352,7 +329,7 @@ def create_news_image(news):
     for word in words:
         test = (current + " " + word).strip()
 
-        if draw.textbbox((0, 0), test, font=font)[2] > 580:
+        if draw.textbbox((0, 0), test, font=font)[2] > 1080:
             if current:
                 lines.append(current)
             current = word
@@ -362,55 +339,36 @@ def create_news_image(news):
     if current:
         lines.append(current)
 
-    # Juda uzun sarlavhani qisqartirish
-    lines = lines[:6]
+    y = 510
 
-    y = 265
-    for line in lines:
-        draw.text((85, y), line, font=font, fill="#FFFFFF")
-        y += 57
-
-    # Pastki qism
-    draw.rectangle((85, 570, 650, 573), fill=accent)
+    for line in lines[:2]:
+        draw.text(
+            (58, y),
+            line,
+            font=font,
+            fill="#FFFFFF",
+            stroke_width=1,
+            stroke_fill="#111111"
+        )
+        y += 52
 
     draw.text(
-        (85, 585),
+        (58, 635),
         "DUNYO XABARLARI",
-        font=load_font(20, True),
-        fill="#C7D2E0"
+        font=load_font(19, True),
+        fill="#E7E7E7"
     )
 
-    # Rasmni xotirada saqlash
     output = BytesIO()
-    image.save(output, format="JPEG", quality=90)
+    image.convert("RGB").save(output, format="JPEG", quality=88)
     output.seek(0)
 
     return output
 
 
-def send_telegram(message):
-    url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
-
-    data = urllib.parse.urlencode({
-        "chat_id": CHANNEL_ID,
-        "text": message,
-        "parse_mode": "HTML",
-        "disable_web_page_preview": "true"
-    }).encode()
-
-    request = urllib.request.Request(url, data=data)
-
-    with urllib.request.urlopen(request, timeout=30) as response:
-        result = json.loads(response.read().decode())
-
-    if not result.get("ok"):
-        raise Exception(str(result))
-
-
 def send_photo(image_data, caption):
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendPhoto"
-
-    boundary = "----WebKitFormBoundary" + uuid.uuid4().hex
+    boundary = "----GlobusBoundary" + uuid.uuid4().hex
 
     body = BytesIO()
 
@@ -428,7 +386,7 @@ def send_photo(image_data, caption):
 
     body.write(f"--{boundary}\r\n".encode())
     body.write(
-        b'Content-Disposition: form-data; name="photo"; filename="news.jpg"\r\n'
+        b'Content-Disposition: form-data; name="photo"; filename="globus.jpg"\r\n'
     )
     body.write(b"Content-Type: image/jpeg\r\n\r\n")
     body.write(image_data.getvalue())
@@ -443,8 +401,29 @@ def send_photo(image_data, caption):
         }
     )
 
-    with urllib.request.urlopen(request, timeout=60) as response:
-        result = json.loads(response.read().decode())
+    result = json.loads(
+        urllib.request.urlopen(request, timeout=60).read().decode()
+    )
+
+    if not result.get("ok"):
+        raise Exception(str(result))
+
+
+def send_message(message):
+    url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
+
+    data = urllib.parse.urlencode({
+        "chat_id": CHANNEL_ID,
+        "text": message,
+        "parse_mode": "HTML",
+        "disable_web_page_preview": "true"
+    }).encode()
+
+    request = urllib.request.Request(url, data=data)
+
+    result = json.loads(
+        urllib.request.urlopen(request, timeout=30).read().decode()
+    )
 
     if not result.get("ok"):
         raise Exception(str(result))
@@ -470,6 +449,8 @@ def main():
     news_list = get_news()
     count = 0
 
+    print("Topilgan yangiliklar:", len(news_list))
+
     for news in news_list:
         if count >= MAX_POSTS:
             break
@@ -477,43 +458,63 @@ def main():
         if news["link"] in posted_set:
             continue
 
+        category = get_category(news["title"])
+
         title = html.escape(news["title"])
-        description = html.escape(news["description"][:500])
+        description = html.escape(news["description"][:350])
         source = html.escape(news["source"])
         link = html.escape(news["link"], quote=True)
 
-        message = (
+        image_data, commons_link = search_commons_image(
+            news["title"],
+            category
+        )
+
+        # Rasmni brend dizaynida tayyorlash
+        branded_image = create_branded_image(
+            image_data,
+            news["title"],
+            category
+        )
+
+        caption = (
             f"🌍 <b>GLOBUS NEWS</b>\n\n"
             f"📰 <b>{title}</b>\n\n"
             f"{description}\n\n"
             f"📌 Манба: {source}\n"
-            f"🔗 <a href=\"{link}\">Батафсил</a>\n\n"
-            f"🌐 <b>GLOBUS NEWS — Дунё хабарлари</b>"
+            f"🔗 <a href=\"{link}\">Батафсил</a>\n"
         )
 
+        if commons_link:
+            caption += (
+                f"📷 <a href=\"{html.escape(commons_link, quote=True)}\">"
+                f"Сурат манбаси</a>\n"
+            )
+
+        caption += "\n🌐 <b>GLOBUS NEWS — Дунё хабарлари</b>"
+
         try:
-            image = create_news_image(news)
-            send_photo(image, message)
+            send_photo(branded_image, caption)
 
             posted.append(news["link"])
             posted_set.add(news["link"])
             save_posted(posted)
 
             count += 1
-            print("Joylandi:", news["title"])
+            print("Rasmli yangilik joylandi:", news["title"])
 
         except Exception as error:
-            print("Rasmli post xatosi:", error)
+            print("Rasm yuborishda xato:", error)
 
             try:
-                send_telegram(message)
+                send_message(caption)
 
                 posted.append(news["link"])
                 posted_set.add(news["link"])
                 save_posted(posted)
 
                 count += 1
-                print("Matnli post joylandi:", news["title"])
+                print("Matnli yangilik joylandi:", news["title"])
 
             except Exception as text_error:
                 print("Telegram xatosi:", text_error)
