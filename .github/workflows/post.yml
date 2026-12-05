@@ -1,1 +1,37 @@
 
+name: Globus News Scheduler
+
+on:
+  schedule:
+    - cron: "0 2,4,6,8,10,12,14,16 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Repositoryni yuklash
+        uses: actions/checkout@v4
+
+      - name: Pythonni sozlash
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Yangiliklarni kanalga joylash
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          CHANNEL_ID: ${{ secrets.CHANNEL_ID }}
+        run: python main.py
+
+      - name: Yangiliklar tarixini saqlash
+        run: |
+          git config user.name "Globus News Bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add posted.json
+          git diff --cached --quiet || git commit -m "Save posted news"
+          git push
+
