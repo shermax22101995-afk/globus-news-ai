@@ -13,7 +13,7 @@ from PIL import Image, ImageDraw, ImageFont, ImageEnhance
 BOT_TOKEN = os.environ["BOT_TOKEN"].strip()
 CHANNEL_ID = os.environ["CHANNEL_ID"].strip()
 
-MAX_POSTS = 15
+MAX_POSTS = 3
 POSTED_FILE = "posted.json"
 
 FEEDS = [
