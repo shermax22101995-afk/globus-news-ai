@@ -21,6 +21,9 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Rasm kutubxonasini o'rnatish
+        run: pip install pillow
+
       - name: Yangiliklarni kanalga joylash
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
