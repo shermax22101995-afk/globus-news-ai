@@ -95,11 +95,12 @@ def get_news():
 def send_telegram(message):
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
 
-    data = urllib.parse.urlencode({
-        "chat_id": CHANNEL_ID,
-        "text": message,
-        "disable_web_page_preview": "false"
-    }).encode()
+   data = urllib.parse.urlencode({
+    "chat_id": CHANNEL_ID,
+    "text": message,
+    "parse_mode": "HTML",
+    "disable_web_page_preview": "true"
+}).encode()
 
     request = urllib.request.Request(url, data=data)
 
