@@ -7,8 +7,8 @@ import urllib.request
 import urllib.parse
 import xml.etree.ElementTree as ET
 
-BOT_TOKEN = os.environ["BOT_TOKEN"]
-CHANNEL_ID = os.environ["CHANNEL_ID"]
+BOT_TOKEN = os.environ["BOT_TOKEN"].strip()
+CHANNEL_ID = os.environ["CHANNEL_ID"].strip()
 
 FEEDS = [
     "https://www.bbc.com/uzbek/index.xml",
@@ -17,6 +17,7 @@ FEEDS = [
 ]
 
 STATE_FILE = "posted.json"
+MAX_POSTS = 15
 
 
 def clean_text(value):
@@ -43,9 +44,7 @@ def get_news():
                 root = ET.fromstring(response.read())
 
             for item in root.iter():
-                tag = item.tag.split("}")[-1].lower()
-
-                if tag not in ("item", "entry"):
+                if item.tag.split("}")[-1].lower() not in ("item", "entry"):
                     continue
 
                 title = clean_text(get_tag(item, "title"))
@@ -98,6 +97,8 @@ def main():
     except (FileNotFoundError, json.JSONDecodeError):
         posted = []
 
+    sent = 0
+
     for news in get_news():
         if news["link"] in posted:
             continue
@@ -110,18 +111,25 @@ def main():
             "📢 Yangiliklardan xabardor bo‘ling!"
         )
 
-        send_telegram(message)
+        try:
+            send_telegram(message)
+        except Exception as error:
+            print("Telegramga yuborishda xato:", error)
+            continue
 
         posted.append(news["link"])
-        posted = posted[-200:]
+        posted = posted[-500:]
+        sent += 1
 
         with open(STATE_FILE, "w", encoding="utf-8") as file:
             json.dump(posted, file, ensure_ascii=False, indent=2)
 
-        print("Yangilik kanalga joylandi:", news["title"])
-        return
+        print("Joylandi:", news["title"])
 
-    print("Yangi yangilik topilmadi.")
+        if sent >= MAX_POSTS:
+            break
+
+    print(f"Jami joylangan yangiliklar: {sent}")
 
 
 if __name__ == "__main__":
