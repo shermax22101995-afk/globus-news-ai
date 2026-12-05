@@ -26,7 +26,6 @@ FEEDS = [
     },
 ]
 
-]
 
 STATE_FILE = "posted.json"
 MAX_POSTS = 15
