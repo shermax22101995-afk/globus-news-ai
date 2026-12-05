@@ -44,18 +44,25 @@ def get_tag(element, name):
     return ""
 
 
+
 def get_news():
-    for feed_url in FEEDS:
+    for feed in FEEDS:
+        feed_url = feed["url"]
+        source = feed["source"]
+
         try:
             request = urllib.request.Request(
                 feed_url,
                 headers={"User-Agent": "GlobusNewsBot/1.0"}
             )
+
             with urllib.request.urlopen(request, timeout=20) as response:
                 root = ET.fromstring(response.read())
 
             for item in root.iter():
-                if item.tag.split("}")[-1].lower() not in ("item", "entry"):
+                tag = item.tag.split("}")[-1].lower()
+
+                if tag not in ("item", "entry"):
                     continue
 
                 title = clean_text(get_tag(item, "title"))
@@ -76,11 +83,13 @@ def get_news():
                     yield {
                         "title": title,
                         "description": description,
-                        "link": link
+                        "link": link,
+                        "source": source
                     }
 
         except Exception as error:
-            print("Manba xatosi:", feed_url, error)
+            print("Манба хатоси:", feed_url, error)
+
 
 
 def send_telegram(message):
