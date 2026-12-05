@@ -45,6 +45,7 @@ def get_tag(element, name):
 
 
 
+
 def get_news():
     for feed in FEEDS:
         feed_url = feed["url"]
@@ -60,9 +61,7 @@ def get_news():
                 root = ET.fromstring(response.read())
 
             for item in root.iter():
-                tag = item.tag.split("}")[-1].lower()
-
-                if tag not in ("item", "entry"):
+                if item.tag.split("}")[-1].lower() not in ("item", "entry"):
                     continue
 
                 title = clean_text(get_tag(item, "title"))
@@ -79,16 +78,45 @@ def get_news():
                             link = child.attrib.get("href", "")
                             break
 
+                image_url = ""
+                video_url = ""
+
+                for child in item.iter():
+                    tag = child.tag.split("}")[-1].lower()
+                    media_url = (
+                        child.attrib.get("url", "")
+                        or child.attrib.get("href", "")
+                    )
+                    media_type = child.attrib.get("type", "").lower()
+
+                    if not media_url.startswith("http"):
+                        continue
+
+                    if tag == "enclosure":
+                        if "video" in media_type:
+                            video_url = media_url
+                        elif "image" in media_type:
+                            image_url = media_url
+
+                    elif tag in ("thumbnail", "content"):
+                        if "video" in media_type:
+                            video_url = media_url
+                        elif "image" in media_type and not image_url:
+                            image_url = media_url
+
                 if title and link.startswith("http"):
                     yield {
                         "title": title,
                         "description": description,
                         "link": link,
-                        "source": source
+                        "source": source,
+                        "image": image_url,
+                        "video": video_url
                     }
 
         except Exception as error:
             print("Манба хатоси:", feed_url, error)
+
 
 
 
