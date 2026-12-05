@@ -121,7 +121,7 @@ def get_news():
 
 
 
-def send_telegram(message):
+send_news(news, message)
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
 
     data = urllib.parse.urlencode({
